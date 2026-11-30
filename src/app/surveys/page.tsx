@@ -43,6 +43,7 @@ export default function AdminSurveysPage() {
   const [secrets, setSecrets] = useState<Record<string, unknown> | null>(null);
   const [message, setMessage] = useState('');
   const [opening, setOpening] = useState(''); // 응답 보기를 누른 병원 이름 — 답이 오기 전에 창부터 띄운다
+  const [nasEdit, setNasEdit] = useState<{ id: string; value: string } | null>(null); // 지금 NAS 주소를 고치는 원장용 링크
   const [picked, setPicked] = useState<string[]>([]); // 목록에서 고른 병원(삭제용, admin만)
 
   const call = useCallback(async (url: string, init?: RequestInit) => {
@@ -102,9 +103,30 @@ export default function AdminSurveysPage() {
 
   const patch = async (body: object) => {
     setMessage('');
-    if (await call('/api/surveys', { method: 'PATCH', body: JSON.stringify(body) }) && detail) {
-      await Promise.all([loadList(), openDetail(detail.branch.id)]);
+    if (!await call('/api/surveys', { method: 'PATCH', body: JSON.stringify(body) })) return false;
+    await Promise.all([loadList(), detail ? openDetail(detail.branch.id) : null]);
+    return true;
+  };
+
+  // NAS 주소는 누른 자리에서 바로 고친다(목록 줄·응답 보기 양쪽에서 쓴다). 비우고 저장하면 주소가 지워진다
+  const nasEditor = (l: Link) => {
+    if (nasEdit?.id !== l.id) {
+      return (
+        <button type="button" className={BTN} onClick={() => setNasEdit({ id: l.id, value: l.nas_url ?? '' })}>
+          NAS 링크 {l.nas_url ? '수정' : '삽입'}
+        </button>
+      );
     }
+    const save = async () => { if (await patch({ linkId: l.id, action: 'nas', nasUrl: nasEdit.value })) setNasEdit(null); };
+    return (
+      <span className="inline-flex items-center gap-1 align-middle">
+        <input className={`${INPUT} w-64 py-1.5`} type="url" placeholder="https:// (비우면 지움)" aria-label="NAS 업로드 주소" autoFocus
+          value={nasEdit.value} onChange={e => setNasEdit({ id: l.id, value: e.target.value })}
+          onKeyDown={e => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') { e.stopPropagation(); setNasEdit(null); } }} />
+        <button type="button" className={BTN} onClick={save}>저장</button>
+        <button type="button" className={BTN} onClick={() => setNasEdit(null)}>취소</button>
+      </span>
+    );
   };
 
   const remove = async () => {
@@ -179,14 +201,7 @@ export default function AdminSurveysPage() {
               {side.status === 'submitted' ? '수정 허용' : '기간 30일 늘리기'}
             </button>
           )}
-          {kind === 'owner' && (
-            <button type="button" className={BTN} onClick={() => {
-              const next = window.prompt('NAS 업로드 주소 (https://… , 비우면 버튼 숨김)', side.link.nas_url ?? '');
-              if (next !== null) void patch({ linkId: side.link.id, action: 'nas', nasUrl: next });
-            }}>
-              NAS 주소 {side.link.nas_url ? '바꾸기' : '넣기'}
-            </button>
-          )}
+          {kind === 'owner' && nasEditor(side.link)}
         </div>
         {!items.length && <p className="text-sm text-gray-500">아직 적은 답이 없습니다.</p>}
         {SURVEYS[kind].pages.map((p, i) => {
@@ -281,6 +296,7 @@ export default function AdminSurveysPage() {
                   {pair.owner && pair.counsel && (
                     <button type="button" className={BTN} onClick={() => copy(kakao(nameOf(id), pair.owner!, pair.counsel!), '카톡 문구를')}>카톡 문구 복사</button>
                   )}
+                  {pair.owner && nasEditor(pair.owner)}
                   <button type="button" className={BTN} onClick={() => openDetail(id, nameOf(id))}>응답 보기</button>
                 </td>
               </tr>

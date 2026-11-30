@@ -28,7 +28,8 @@ export function decryptJson(payload: string): Record<string, unknown> {
 }
 
 /** 추측할 수 없는 링크 토큰(192비트) */
-export const newToken = () => randomBytes(24).toString('base64url');
+// 12자(72비트). 추측으로 맞히기는 불가능하고 카톡에 붙이기 짧다. 옛 32자 링크도 그대로 열린다
+export const newToken = () => randomBytes(9).toString('base64url');
 
 export const LINK_DAYS = 30;
 export const expiryFromNow = () => new Date(Date.now() + LINK_DAYS * 86400_000).toISOString();

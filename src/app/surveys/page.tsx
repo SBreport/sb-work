@@ -44,6 +44,7 @@ export default function AdminSurveysPage() {
   const [message, setMessage] = useState('');
   const [opening, setOpening] = useState(''); // 응답 보기를 누른 병원 이름 — 답이 오기 전에 창부터 띄운다
   const [nasEdit, setNasEdit] = useState<{ id: string; value: string } | null>(null); // 지금 NAS 주소를 고치는 원장용 링크
+  const [listQuery, setListQuery] = useState(''); // 이미 링크를 만든 지점을 목록에서 찾는 검색어
   const [picked, setPicked] = useState<string[]>([]); // 목록에서 고른 병원(삭제용, admin만)
 
   const call = useCallback(async (url: string, init?: RequestInit) => {
@@ -73,6 +74,12 @@ export default function AdminSurveysPage() {
   }, []);
 
   const detailOpen = !!detail;
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => setMessage(''), 5000);
+    return () => clearTimeout(t);
+  }, [message]);
+
   useEffect(() => {
     if (!detailOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDetail(null); };
@@ -159,13 +166,15 @@ export default function AdminSurveysPage() {
   const nameOf = (id: string) => list.branches.find(b => b.id === id)?.name ?? '(지워진 지점)';
   const timeOf = (l: Link) => list.times.find(t => t.link_id === l.id);
   const isAdminOnly = profile?.role === 'admin'; // 삭제 API(requireAdminOnly)와 같은 기준
-  const allIds = [...byBranch.keys()];
+  const lq = listQuery.trim().toLowerCase();
+  const rows = [...byBranch.entries()].filter(([id]) => nameOf(id).toLowerCase().includes(lq));
+  const allIds = rows.map(([id]) => id);
   const url = (l: Link) => `${window.location.origin}/survey/${l.token}`;
   // 설문 요청 카톡 — 문구 원본은 sb-marketing-system 「12 카톡문구」의 `설문요청`. 그쪽을 고치면 여기도 같이 고친다.
   const kakao = (branch: string, owner: Link, counsel: Link) => [
     `원장님, 안녕하세요. ${branch} 마케팅을 맡게 된 ${profile?.name ?? ''}입니다.`,
     '본격적으로 시작하기 전에 병원을 정확히 이해하려고 사전 설문을 부탁드립니다. 링크는 두 개입니다.',
-    `· 원장님용: ${url(owner)}\n· 상담을 가장 많이 맡으시는 분용: ${url(counsel)}${owner.nas_url ? `\n· 사진 업로드 링크: ${owner.nas_url}` : ''}`,
+    `· 원장님: ${url(owner)}\n· 상담실장님: ${url(counsel)}${owner.nas_url ? `\n· 사진 업로드 링크: ${owner.nas_url}` : ''}`,
     "두 설문은 따로 쓰시면 되고 순서는 상관없습니다. 설문은 한 번에 다 쓰지 않으셔도 됩니다. 적는 대로 저장되고 같은 링크로 이어서 쓰실 수 있습니다. 모르시는 칸은 '모름'을 골라 주세요.",
     '확인 부탁드립니다. 감사합니다 :)',
   ].join('\n\n');
@@ -228,7 +237,13 @@ export default function AdminSurveysPage() {
   return (
     <div className="space-y-6 p-6">
       <h1 className="text-xl font-bold text-gray-900">병원 사전 설문</h1>
-      {message && <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800" role="status">{message}</p>}
+      {message && (
+        // 알림은 화면 아래에 떠서 5초 뒤 사라진다(누르면 바로 닫힘) — 목록을 밀어내지 않는다. 응답 보기 창보다 위에 뜬다
+        <button type="button" role="status" onClick={() => setMessage('')}
+          className="fixed bottom-6 left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 rounded-lg bg-gray-900 px-4 py-2.5 text-sm text-white shadow-lg">
+          {message}
+        </button>
+      )}
 
       <section className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4">
         <label className="relative text-sm text-gray-700">
@@ -261,6 +276,11 @@ export default function AdminSurveysPage() {
       </section>
 
       <section className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <div className="flex items-center gap-3 border-b border-gray-200 px-3 py-2">
+          <input className={`${INPUT} w-64 py-1.5`} type="search" placeholder="등록된 지점 검색" aria-label="등록된 지점 검색"
+            value={listQuery} onChange={e => setListQuery(e.target.value)} />
+          <span className="text-xs text-gray-500">{lq ? `${rows.length} / ${byBranch.size}곳` : `${byBranch.size}곳`}</span>
+        </div>
         {isAdminOnly && picked.length > 0 && (
           <div className="flex items-center gap-3 border-b border-gray-200 bg-red-50 px-3 py-2 text-sm text-red-800">
             <span>{picked.length}곳 선택</span>
@@ -281,7 +301,7 @@ export default function AdminSurveysPage() {
             </tr>
           </thead>
           <tbody>
-            {[...byBranch.entries()].map(([id, pair]) => (
+            {rows.map(([id, pair]) => (
               <tr key={id} className="border-b border-gray-100">
                 {isAdminOnly && (
                   <td className="px-3 py-2">
@@ -301,6 +321,7 @@ export default function AdminSurveysPage() {
                 </td>
               </tr>
             ))}
+            {byBranch.size > 0 && !rows.length && <tr><td colSpan={isAdminOnly ? 5 : 4} className="px-3 py-6 text-center text-sm text-gray-500">검색에 맞는 지점이 없습니다.</td></tr>}
             {!byBranch.size && <tr><td colSpan={isAdminOnly ? 5 : 4} className="px-3 py-6 text-center text-sm text-gray-500">아직 만든 설문 링크가 없습니다.</td></tr>}
           </tbody>
         </table>
@@ -340,7 +361,6 @@ export default function AdminSurveysPage() {
           <div className="space-y-5 overflow-y-auto p-5">
 
           {/* 떠 있는 창이 맨 위 안내 띠를 가리므로 여기서도 보여 준다 */}
-          {message && <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800" role="status">{message}</p>}
 
           {secrets && (
             <div className="rounded-lg bg-amber-50 p-3 text-sm text-gray-900">

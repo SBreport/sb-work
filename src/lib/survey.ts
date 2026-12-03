@@ -1,5 +1,5 @@
 // 병원 사전 설문 — 문항 정의와 공용 계산 (SecondBrain 이슈 #68)
-// 문항 원본: 「병원 사전 설문 — 문항 확정본」 v2.1. 문항 ID는 복사되는 JSON의 키라서 바꾸지 않는다.
+// 문항 원본: 「병원 사전 설문 — 문항 확정본」 v3.1 (sb-marketing-system USP기준개발/04_1차설문.md). 문항 ID는 복사되는 JSON의 키라서 바꾸지 않는다.
 // 이 파일은 import가 없다 — 화면·서버·점검 스크립트(scripts/check-survey.mjs)가 같은 파일을 읽는다.
 
 export type Kind = 'owner' | 'counsel';
@@ -39,8 +39,9 @@ export interface Question {
   max?: number;       // pick: 고를 수 있는 수 / list: 칸 수 / table: 줄 수
   feel?: boolean;     // rank: 「체감으로 적음」 체크
   fields?: Field[];   // fields의 칸 / table의 열
+  keep?: string[];    // table: 화면에서 뺀 열이지만 저장된 옛 값은 JSON에 그대로 내보낼 열 키
   /** 반복 묶음. treatment=진료마다, treatment-rest=자신 있는 진료가 아닌 진료마다, confident=자신 있는 진료마다,
-   *  doctor=원장마다, doctor-opt=의사 여럿이고 2-11을 골랐을 때만 원장마다 */
+   *  doctor=원장마다(은퇴 문항용), doctor-opt=원장 둘 이상(2-11에서 둘 이상 고름)일 때만 원장마다 */
   repeat?: 'treatment' | 'treatment-rest' | 'confident' | 'doctor' | 'doctor-opt';
   when?: (a: Answers, ctx: Ctx, inst: string | null) => boolean;
   complete?: (v: unknown) => boolean; // 필수 판정에 「일부만 씀」을 가려야 할 때
@@ -95,23 +96,10 @@ function chosenDoctors(a: Answers): string[] {
   return strs(a['2-11']).filter(d => all.includes(d));
 }
 
+/** 「원장 둘 이상」 = 2-11에서 둘 이상 골랐을 때(v3) — 2-12·3-01-1이 나오고 3-05가 원장마다 한 벌이 된다 */
+const multiOwner = (a: Answers) => chosenDoctors(a).length >= 2;
+
 const confidentOf = (a: Answers, ctx: Ctx) => strs(a['3-06']).filter(t => ctx.treatments.includes(t));
-
-const rank1 = (v: unknown): string => (isObj(v) ? strs(v.r1)[0] ?? '' : '');
-
-/** 가장 키우고 싶은 진료(3-05 1순위). 원장마다 답했으면 2-12에서 앞세운 원장, 없으면 첫 원장의 답 */
-function grow1(a: Answers): string {
-  const v = a['3-05'];
-  if (!isObj(v)) return '';
-  const docs = chosenDoctors(a);
-  if (!docs.length) return rank1(v);
-  const lead = str(a['2-12']);
-  return rank1(v[docs.includes(lead) ? lead : docs[0]]);
-}
-
-function firstOf(a: Answers, col: string): string {
-  return str(tableRows(a['3-15']).find(r => str(r[col]) === '1')?.type);
-}
 
 /* ── 문항 ── */
 
@@ -123,11 +111,7 @@ const GOALS: Field[] = [
   { key: 'm3', label: '3개월' }, { key: 'm6', label: '6개월' }, { key: 'y1', label: '1년' }, { key: 'y3', label: '3년' },
 ];
 const ACCOUNT: Field[] = [{ key: 'id', label: '아이디' }, { key: 'pw', label: '비밀번호', type: 'password' }];
-const includes = (v: unknown, x: string) => strs(v).includes(x);
 const perInst = (a: Answers, id: string, inst: string | null) => (isObj(a[id]) && inst ? (a[id] as Record<string, unknown>)[inst] : undefined);
-const Q702 = '검사·진단은 어떻게 하시나요?';
-const Q703 = '치료·시술은 어떤 순서로 진행되나요?';
-const longs = (list: [string, string][]): Question[] => list.map(([id, label]) => ({ id, label, type: 'long' }));
 
 const OWNER: SurveyDef = {
   title: '병원 사전 설문 (원장님용)',
@@ -174,21 +158,12 @@ const OWNER: SurveyDef = {
       questions: [
         { id: '2-01', label: '병원 현재 상태', type: 'single', options: ['기존 운영', '오픈(개원) 준비', '이전', '확장'], req: 'required' },
         { id: '2-02', label: '개원일', type: 'date', when: a => !!str(a['2-01']) && a['2-01'] !== '기존 운영' },
-        { id: '2-03', label: '원장님 성함', type: 'text', req: 'required' },
-        { id: '2-04', label: '원장님 휴대폰', type: 'tel', req: 'required' },
         { id: '2-05', label: '대표 원장님 전공과 자격 취득일', hint: '전문의라면 정확한 과목명, 아니면 일반의', type: 'text', req: 'required' },
-        { id: '2-06', label: '상담을 가장 많이 맡는 분 성함 (직책과 관계없이)', type: 'text', req: 'required' },
-        { id: '2-07', label: '그분 휴대폰', type: 'tel', req: 'required' },
-        { id: '2-08', label: '자료를 받으실 이메일', type: 'email' },
         {
           id: '2-09', label: '의사 구성 (대표 원장님 제외)', type: 'table', max: 20,
           fields: [{ key: 'major', label: '전공' }, { key: 'count', label: '인원', type: 'number' }, { key: 'name', label: '성함(선택)' }],
         },
         { id: '2-10', label: '같은 브랜드의 다른 지점이 있나요?', type: 'single', options: ['있음', '없음'], req: 'required' },
-        {
-          id: '2-10-1', label: '가장 가까운 지점의 위치', type: 'fields', when: a => a['2-10'] === '있음',
-          fields: [{ key: 'value', label: '위치' }, { key: 'unknown', label: '모름', type: 'check' }],
-        },
         { id: '2-10-2', label: '본사 공통 마케팅 가이드가 있나요?', type: 'single', options: ['있음', '없음', '모름'], when: a => a['2-10'] === '있음' },
         {
           id: '2-11', label: '원장님 이름으로 나가는 콘텐츠(영상, 원장님 블로그 등)는 어느 원장님들이 하시나요?',
@@ -196,7 +171,7 @@ const OWNER: SurveyDef = {
         },
         {
           id: '2-12', label: '병원 이름으로 나가는 홍보에서는 어느 원장님을 가장 앞세울까요?',
-          type: 'single', options: doctorsOf, req: 'recommended', when: multiDoctor,
+          type: 'single', options: a => chosenDoctors(a), req: 'recommended', when: multiOwner,
         },
       ],
     },
@@ -204,33 +179,15 @@ const OWNER: SurveyDef = {
       title: '진료와 순위',
       note: '원장님이 직접 답해주세요.',
       questions: [
-        { id: '3-01', label: '현재 주요 진료를 5개 이내로 적어주세요. 아래 질문은 이 이름으로 답합니다.', type: 'list', max: 5, req: 'required' },
-        { id: '3-01-1', label: '진료마다 맡는 원장님', type: 'multi', options: doctorsOf, repeat: 'treatment', req: 'recommended', when: multiDoctor },
+        {
+          id: '3-01', type: 'list', max: 5, req: 'required',
+          label: '현재 주요 진료를 5개 이내로 적어주세요. 한 칸에 진료 하나만, 장비·제품 이름은 빼고 짧게 적어주세요(예: 색소 레이저, 필러). 아래 질문은 이 이름으로 답합니다.',
+        },
+        { id: '3-01-1', label: '진료마다 맡는 원장님', type: 'multi', options: doctorsOf, repeat: 'treatment', req: 'recommended', when: multiOwner },
         { id: '3-02', label: '매출이 큰 진료 1~3순위', type: 'rank', req: 'required' },
         { id: '3-02-1', label: '위 순위는 결제 집계를 보고 적었습니다.', type: 'check' },
         { id: '3-05', label: '앞으로 키우고 싶은 진료 1~3순위', type: 'rank', repeat: 'doctor-opt', req: 'required' },
         { id: '3-05-1', label: '메인으로 밀고 싶지 않은 진료', type: 'pick', extras: ['없음'], req: 'recommended' },
-        {
-          id: '3-05-2', label: '매출이 가장 큰 진료와 가장 키우고 싶은 진료가 다릅니다. 어느 쪽을 먼저 키우고 싶으세요?',
-          type: 'single', req: 'recommended',
-          options: a => [rank1(a['3-02']), grow1(a)].filter(Boolean),
-          when: a => !!rank1(a['3-02']) && !!grow1(a) && rank1(a['3-02']) !== grow1(a),
-        },
-        {
-          id: '3-15', label: '요즘 오시는 분들을 오시는 이유로 나누면 어떤 분들이 있나요? 2~4가지로 적고, 매출이 큰 순서와 더 받고 싶은 순서를 매겨주세요.',
-          type: 'table', max: 4, req: 'recommended',
-          fields: [
-            { key: 'type', label: '환자 유형' },
-            { key: 'revenueRank', label: '매출 순서', type: 'single', options: ['1', '2', '3', '4'] },
-            { key: 'wantRank', label: '받고 싶은 순서', type: 'single', options: ['1', '2', '3', '4'] },
-          ],
-        },
-        {
-          id: '3-15-1', label: '두 순서의 1위가 다릅니다. 어느 분을 먼저 모시고 싶으세요?', type: 'single',
-          options: a => [firstOf(a, 'revenueRank'), firstOf(a, 'wantRank')].filter(Boolean),
-          when: a => !!firstOf(a, 'revenueRank') && !!firstOf(a, 'wantRank') && firstOf(a, 'revenueRank') !== firstOf(a, 'wantRank'),
-        },
-        { id: '3-10', label: '앞으로 가장 많이 오셨으면 하는 환자 한 분을 상황으로 설명해주세요.', hint: '어떤 고민으로 오시는 분인지', type: 'long' },
       ],
     },
     {
@@ -238,30 +195,35 @@ const OWNER: SurveyDef = {
       note: '원장님이 직접 답해주세요.',
       questions: [
         { id: '3-06', label: '가장 자신 있는 진료 1~2개', type: 'pick', max: 2, req: 'required' },
-        { id: '3-06-1', label: '그 진료를 잘하게 된 과정', hint: '수련·근무·연구 등 언제부터 어떤 경험을 쌓아 오셨는지', type: 'long', repeat: 'confident', req: 'required' },
+        {
+          id: '3-06-1', label: '그 진료를 어떻게 익히셨나요? 어디서, 누구에게, 얼마나 배우고 해 오셨는지 적어주세요.',
+          type: 'long', repeat: 'confident', req: 'required',
+        },
         {
           id: '3-06-2', label: '그 진료 또는 그 분야 경력', type: 'fields', repeat: 'confident', req: 'recommended',
           fields: [{ key: 'years', label: '경력(년)', type: 'number' }, { key: 'what', label: '무엇의 경력인지' }],
         },
-        { id: '3-07', label: '그 진료에 해당하는 근거를 모두 골라주세요.', type: 'multi', options: EVIDENCE, repeat: 'confident', req: 'recommended' },
-        { id: '3-07-2', label: '인증받은 장비 이름', type: 'text', repeat: 'confident', when: (a, _c, inst) => includes(perInst(a, '3-07', inst), '인증받은 장비') },
         {
-          id: '3-07-1', label: '어떤 진료 방법에 대한 발표·논문인지 (한 줄에 하나)', type: 'long', repeat: 'confident',
-          when: (a, _c, inst) => includes(perInst(a, '3-07', inst), '학회·학술지 게재(논문·발표)'),
+          id: '3-07', type: 'multi', options: EVIDENCE, repeat: 'confident', req: 'recommended',
+          label: '그 진료에 해당하는 근거를 모두 골라주세요. 강의를 들으셨거나 제조사 세미나를 진행하신 것은 「제조사·민간 교육 수료」를 골라주세요.',
         },
-        // 7-02·7-03은 같은 ID가 두 페이지에 있다: 자신 있는 진료는 여기, 그 밖의 주요 진료는 「진료별 상세」. 답은 한 칸({진료명: 글})에 모인다.
-        { id: '7-02', label: Q702, type: 'long', repeat: 'confident', req: 'recommended' },
-        // 바로 뒤 3-08-a·3-08-b가 「우리만의 방식」을 물으므로 여기서는 순서만 묻는다
-        { id: '7-03', label: Q703, type: 'long', repeat: 'confident', req: 'recommended' },
-        { id: '3-08-a', label: '다른 병원과 실제로 다른 점', type: 'long', repeat: 'confident', req: 'recommended' },
-        { id: '3-08-b', label: '원장님이 직접 만들거나 고친 방법이 있다면', type: 'long', repeat: 'confident' },
-        { id: '3-08-c', label: '지금 이 진료 환자를 더 받으실 수 있나요?', type: 'single', options: ['여유 있음', '빠듯함', '더 받기 어려움'], repeat: 'confident', req: 'recommended' },
+        {
+          id: '3-07-1', type: 'long', repeat: 'confident', req: 'recommended',
+          label: '고르신 근거가 무엇인지 하나씩 적어주세요. (학회 이름, 발표 제목, 인증·장비 이름 등 — 한 줄에 하나)',
+          // 「없음」·「모름」 밖을 하나라도 고르면 나온다
+          when: (a, _c, inst) => strs(perInst(a, '3-07', inst)).some(x => x !== '없음' && x !== '모름'),
+        },
+        {
+          id: '3-08-a', type: 'long', repeat: 'confident', req: 'recommended',
+          label: '그 진료에서 다른 병원과 실제로 다르게 하시는 것을 적어주세요. 검사, 시술 과정, 마취·통증 관리, 장비, 사후 관리 무엇이든 괜찮습니다.',
+        },
+        // 3-06 밖 진료마다(없으면 안 나온다)
+        { id: '7-03', label: '위에서 고르지 않은 진료 가운데 우리 병원만의 방식이 있는 진료가 있으면 적어주세요.', type: 'long', repeat: 'treatment-rest' },
         {
           id: '자료', type: 'upload', when: (_a, ctx) => !!ctx.nasUrl,
           label: '자격증·학회 회원증·인증서·논문 사본, 원장님 프로필 사진, 진료 공간·장비 사진, 진료 과정 사진·영상, 언론 보도 자료를 올려주세요.',
         },
-        { id: '3-08-1', label: '진료와 상관없이 상담·사후관리에서 꼭 지키는 것', type: 'long' },
-        { id: '3-14', label: '원내에서 생각하는 가장 큰 강점, 환자분들께 가장 알리고 싶은 병원의 모습', type: 'long' },
+        { id: '3-14', label: '병원이 환자분께 꼭 지키는 것, 환자분들께 가장 알리고 싶은 병원의 모습', type: 'long', req: 'recommended' },
       ],
     },
     {
@@ -273,85 +235,50 @@ const OWNER: SurveyDef = {
         },
         {
           id: '3-12', label: '환자들이 우리 병원과 비교한다고 알고 계신 병원 (최대 3곳, 같은 브랜드 지점 포함)', type: 'table', max: 3, req: 'recommended',
-          fields: [
-            { key: 'name', label: '병원명' }, { key: 'reason', label: '환자가 그 병원을 고르는 이유' },
-            { key: 'better', label: '우리가 더 나은 점' }, { key: 'worse', label: '우리가 부족한 점' },
-          ],
+          fields: [{ key: 'name', label: '병원명' }, { key: 'better', label: '우리가 더 나은 점' }],
+          keep: ['reason', 'worse'], // v2.7 답의 옛 두 칸
         },
-      ],
-    },
-    {
-      title: '진료별 상세',
-      note: '콘텐츠를 만들 때 쓰는 재료입니다. 자신 있는 진료마다 아는 만큼만 적어주세요. 그 밖의 주요 진료는 검사·진단과 치료 방법만 여쭙니다.',
-      questions: [
-        ...([
-          ['7-01', '주로 어떤 증상이나 고민으로 오시나요?', 'long'],
-          ['7-04', '회복 기간과 주의할 점', 'long'],
-          ['7-05', '이 진료만의 자주 묻는 질문과 그 답', 'long'],
-          ['7-06', '통증이나 부작용을 걱정하는 분께 드리고 싶은 말', 'long'],
-          ['7-07', '1회 비용(대략)과 보통 받으시는 횟수', 'text'],
-          ['7-08', '지금까지 해 오신 건수(대략)', 'text'],
-        ] as [string, string, 'long' | 'text'][]).map(([id, label, type]): Question => ({
-          id, label, type, repeat: 'confident',
-        })),
-        // 자신 있는 진료의 7-02·7-03은 「자신 있는 진료」 페이지에서 묻는다. 여기는 3-01에 있지만 3-06에 없는 진료만(없으면 안 나온다).
-        { id: '7-02', label: Q702, type: 'long', repeat: 'treatment-rest' },
-        { id: '7-03', label: `${Q703} 우리 병원만의 방식이 있다면 함께 적어주세요.`, type: 'long', repeat: 'treatment-rest' },
-      ],
-    },
-    {
-      title: '원장님 이야기',
-      note: '콘텐츠를 만들 때 쓰는 재료입니다.',
-      questions: ([
-        ['6-01', '지금 진료과목을 고르신 이유', 'long'],
-        ['6-02', '진료할 때 가장 중요하게 여기시는 생각(진료 철학)', 'long'],
-        ['6-04', '개원하신 계기와 이 지역을 고르신 이유', 'long'],
-        ['6-05', '원장님 성격을 잘 드러내는 말 두세 개 (예: 꼼꼼함, 친근함, 솔직함)', 'text'],
-      ] as [string, string, 'long' | 'text'][]).map(([id, label, type]): Question => ({ id, label, type, repeat: 'doctor' })),
-    },
-    {
-      title: '장비·시설·운영',
-      note: '콘텐츠를 만들 때 쓰는 재료입니다.',
-      questions: [
-        ...longs([
-          ['8-01', '대표 장비와 원내 시설(검사실·수술실·회복실 등)의 이름, 그것을 갖추신 이유'],
-          ['8-05', '처음 상담부터 치료, 사후 관리까지 환자가 거치는 과정'],
-        ]),
-        {
-          id: '8-06', label: '주변 병원과 비교하면 비용은 어느 편인가요? 그 이유는요?', type: 'fields',
-          fields: [
-            { key: 'level', label: '비용', type: 'single', options: ['높은 편', '비슷함', '낮은 편', '모름'] },
-            { key: 'reason', label: '이유', type: 'long' },
-          ],
-        },
-        { id: '8-07', label: '이윤이 가장 많이 남는 진료 1~3순위', type: 'rank' },
-      ],
-    },
-    {
-      title: '환자 이야기·목표·콘텐츠 방향',
-      note: '콘텐츠를 만들 때 쓰는 재료입니다.',
-      questions: [
-        ...longs([
-          ['9-01', '기억에 남는 환자분 (이름·연락처 없이)'],
-          ['9-02', '받으신 감사 인사나 선물 중 마음에 남은 것'],
-          ['9-04', '지금 병원의 가장 큰 고민이나 아쉬운 점'],
-        ]),
-        { id: '9-06', label: '한 달 평균 환자 수와 신환 수', type: 'text' },
-        { id: '9-07', label: '마케팅 뒤 신환 목표', type: 'fields', fields: GOALS },
-        { id: '9-08', label: '마케팅 뒤 매출 목표', type: 'fields', fields: GOALS },
-        ...longs([
-          ['9-09', '의료진으로서 최종 목표'],
-        ]),
-        ...longs([
-          ['9-13', '찾아오는 환자분께 드릴 수 있는 약속 한 가지'],
-          ['9-14', '촬영과 원고 확인은 누가, 얼마나 자주 해 주실 수 있나요?'],
-          ['9-15', '콘텐츠를 만들 때 주의해야 할 점 (의료광고 심의·보건소 수정 요청 경험 포함)'],
-          ['9-16', '저희에게 부탁하실 점, 그 밖에 꼭 알아야 할 것'],
-        ]),
       ],
     },
   ],
 };
+
+/**
+ * 연락처 — v3.1부터 원장용 화면에 없다. 관리자가 링크 화면(응답 보기)에서 적고, 원장용 링크의 survey_answers.answers에
+ * 같은 키(2-03 …)로 저장된다. 설문 작성자가 저장할 때는 서버가 DB 값을 그대로 이어 붙이고(PUT), 작성자 화면에는 내려보내지 않는다(GET).
+ */
+export const CONTACTS: Question[] = [
+  { id: '2-03', label: '원장님 성함', type: 'text' },
+  { id: '2-04', label: '원장님 휴대폰', type: 'tel' },
+  { id: '2-06', label: '상담을 가장 많이 맡는 분 성함 (직책과 관계없이)', type: 'text' },
+  { id: '2-07', label: '그분 휴대폰', type: 'tel' },
+  { id: '2-08', label: '자료를 받으실 이메일', type: 'email' },
+];
+export const CONTACT_IDS = CONTACTS.map(c => c.id);
+
+/**
+ * 은퇴 문항 — v2.7에 있었고 v3.1에서 화면에서 뺀 원장용 문항. 화면·필수 검사·페이지 진행 상태에는 안 나오지만
+ * 이미 저장된 답은 저장(sanitizeAnswers)할 때 지우지 않고, JSON 복사(exportAnswers)에도 그대로 내보낸다. 새 답은 더 쌓이지 않는다.
+ */
+const retire = (type: Question['type'], repeat: Question['repeat'], ids: string[], fields?: Field[]): Question[] =>
+  ids.map(id => ({ id, label: '(은퇴)', type, repeat, fields }));
+const RETIRED: Question[] = [
+  ...retire('fields', undefined, ['2-10-1'], [{ key: 'value', label: '위치' }, { key: 'unknown', label: '모름', type: 'check' }]),
+  ...retire('single', undefined, ['3-05-2', '3-15-1']),
+  ...retire('table', undefined, ['3-15'], [{ key: 'type', label: '' }, { key: 'revenueRank', label: '' }, { key: 'wantRank', label: '' }]),
+  ...retire('long', undefined, ['3-10', '3-08-1', '8-01', '8-05', '9-01', '9-02', '9-04', '9-09', '9-13', '9-14', '9-15', '9-16']),
+  ...retire('text', undefined, ['9-06']),
+  ...retire('fields', undefined, ['8-06'], [{ key: 'level', label: '' }, { key: 'reason', label: '' }]),
+  ...retire('rank', undefined, ['8-07']),
+  ...retire('fields', undefined, ['9-07', '9-08'], GOALS),
+  ...retire('text', 'confident', ['3-07-2', '7-07', '7-08']),
+  ...retire('long', 'confident', ['3-08-b', '7-01', '7-03', '7-04', '7-05', '7-06']),
+  ...retire('single', 'confident', ['3-08-c']),
+  ...retire('long', 'treatment', ['7-02']),
+  ...retire('long', 'doctor', ['6-01', '6-02', '6-04']),
+  ...retire('text', 'doctor', ['6-05']),
+];
+export const RETIRED_IDS = RETIRED.map(q => q.id);
 
 const COUNSEL: SurveyDef = {
   title: '병원 사전 설문 (상담 담당자용)',
@@ -390,9 +317,9 @@ const COUNSEL: SurveyDef = {
         { id: '3-03', label: '최근 1년, 처음 오신 분이 가장 많이 찾은 진료 1~3순위', type: 'rank', feel: true, req: 'required' },
         { id: '3-04', label: '다시 오시거나 지인을 소개해 오시는 분이 많은 진료 1~3순위 (둘 중 하나라도)', type: 'rank', req: 'required' },
         { id: '3-04-1', label: '컴플레인이 잦은 진료', type: 'pick', extras: ['없음', '모름'], req: 'recommended' },
-        { id: '3-09', label: '환자분들이 우리 병원을 선택한 이유로 뭐라고 하세요?', type: 'long', req: 'required' },
+        { id: '3-09', label: '환자분들이 우리 병원을 고른 이유로 뭐라고 하세요? (어떻게 알고 오셨는지는 아래 5-05에 적어주세요)', type: 'long', req: 'required' },
         { id: '5-01', label: '소개로 오신 분은 어떤 이야기를 듣고 오셨다고 하세요?', type: 'long', req: 'recommended' },
-        { id: '5-02', label: '오시기 전에 어느 병원을 다녀왔다고 하세요? 진료별로 병원 이름을 적어주세요.', type: 'text', repeat: 'treatment', req: 'recommended' },
+        { id: '5-02', label: '오시기 전에 다녀왔다고 한 병원 이름을 진료별로 적어주세요. 이름을 모르시면 비워 두세요. (옮겨 온 이유는 위 3-09에 적어주세요)', type: 'text', repeat: 'treatment', req: 'recommended' },
         { id: '5-03', label: '주로 오시는 환자분 연령대', type: 'multi', options: ['10대 이하', '20대', '30대', '40대', '50대', '60대', '70대 이상'], req: 'recommended' },
         {
           id: '5-04', label: '근처에 사시는 분과 근처에서 일하시는 분 중 어느 쪽이 많으세요?', type: 'single', req: 'recommended',
@@ -427,7 +354,7 @@ export function instancesOf(q: Question, a: Answers, ctx: Ctx): string[] | null 
     }
     case 'confident': return confidentOf(a, ctx);
     case 'doctor': { const d = chosenDoctors(a); return d.length ? d : ['대표원장']; }
-    case 'doctor-opt': { const d = chosenDoctors(a); return d.length ? d : null; }
+    case 'doctor-opt': { const d = chosenDoctors(a); return d.length >= 2 ? d : null; }
     default: return null;
   }
 }
@@ -515,6 +442,8 @@ export function sanitizeAnswers(kind: Kind, raw: unknown): Answers {
       if (!q.secret && q.type !== 'upload' && raw[q.id] !== undefined) out[q.id] = raw[q.id];
     }
   }
+  // 은퇴 문항의 저장된 옛 답은 지우지 않는다(연락처는 받지 않는다 — 서버가 DB 값을 이어 붙인다)
+  if (kind === 'owner') for (const id of RETIRED_IDS) if (raw[id] !== undefined) out[id] = raw[id];
   return out;
 }
 
@@ -541,7 +470,7 @@ function clean(q: Question, v: unknown, a: Answers, ctx: Ctx): unknown {
       const pick = (k: string) => strs(r[k]).filter(x => ctx.treatments.includes(x));
       return { r1: pick('r1'), r2: pick('r2'), r3: pick('r3'), unknown: r.unknown === true, ...(q.feel ? { feel: r.feel === true } : {}) };
     }
-    case 'table': return tableRows(v).map(r => fieldsOut(q.fields ?? [], r));
+    case 'table': return tableRows(v).map(r => fieldsOut([...(q.fields ?? []), ...(q.keep ?? []).map(key => ({ key, label: key }))], r));
     case 'fields': return fieldsOut(q.fields ?? [], v as Record<string, unknown>);
     default: return str(v);
   }
@@ -558,6 +487,20 @@ export function exportAnswers(kind: Kind, a: Answers, ctx: Ctx): Answers {
     if (isEmpty(it.q, v)) continue;
     if (it.inst === null) out[it.q.id] = v;
     else out[it.q.id] = { ...(out[it.q.id] as Record<string, unknown> | undefined), [it.inst]: v };
+  }
+  if (kind === 'owner') {
+    for (const c of CONTACTS) if (str(a[c.id])) out[c.id] = str(a[c.id]);
+    // 은퇴 문항: 저장된 답이 있으면 그대로(반복 묶음은 지금 진료·원장 이름에 있는 것만). 같은 ID의 현재 문항 값은 덮지 않는다
+    for (const q of RETIRED) {
+      for (const inst of instancesOf(q, a, ctx) ?? [null]) {
+        const raw = valueOf(q, a, inst);
+        if (isEmpty(q, raw)) continue;
+        const v = clean(q, raw, a, ctx);
+        if (isEmpty(q, v)) continue;
+        if (inst === null) out[q.id] = v;
+        else out[q.id] = { ...(out[q.id] as Record<string, unknown> | undefined), [inst]: v };
+      }
+    }
   }
   return out;
 }

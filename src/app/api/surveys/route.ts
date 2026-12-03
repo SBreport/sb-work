@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaff, requireAdminOnly } from '@/lib/auth-guard';
 import { createServerSupabase } from '@/lib/supabase-server';
 import { decryptJson, expiryFromNow, hasSecretKey, newToken, parseNasUrl } from '@/lib/survey-server';
-import { buildExport, type Answers, type Kind, type SurveySide } from '@/lib/survey';
+import { CONTACT_IDS, buildExport, type Answers, type Kind, type SurveySide } from '@/lib/survey';
 
 // 병원 사전 설문 — 관리자 API. admin·editor·employee(requireStaff). 삭제는 admin만(requireAdminOnly).
 
@@ -114,11 +114,12 @@ export async function POST(request: NextRequest) {
 /**
  * PATCH { linkId, action: 'reopen' }       — 다시 열기: 제출을 풀고 만료일을 오늘부터 30일로
  * PATCH { linkId, action: 'nas', nasUrl }  — NAS 주소 바꾸기
+ * PATCH { linkId, action: 'contacts', contacts: { '2-03': '…', … } } — 원장용 링크의 연락처(2-03·2-04·2-06·2-07·2-08). 빈 글자면 지운다
  */
 export async function PATCH(request: NextRequest) {
   const auth = await requireStaff(request);
   if (auth instanceof NextResponse) return auth;
-  const { linkId, action, nasUrl } = await request.json();
+  const { linkId, action, nasUrl, contacts } = await request.json();
   if (typeof linkId !== 'string' || !linkId) return fail('linkId가 필요합니다.', 400);
   const db = createServerSupabase();
 
@@ -126,6 +127,24 @@ export async function PATCH(request: NextRequest) {
     const nas = parseNasUrl(nasUrl);
     if (nas === undefined) return fail('NAS 주소는 https:// 로 시작해야 합니다.', 400);
     const { error } = await db.from('survey_links').update({ nas_url: nas }).eq('id', linkId);
+    return error ? fail(error.message, 500) : NextResponse.json({ ok: true }, { headers: noStore });
+  }
+
+  if (action === 'contacts') {
+    if (!contacts || typeof contacts !== 'object') return fail('contacts가 필요합니다.', 400);
+    const { data: link } = await db.from('survey_links').select('kind').eq('id', linkId).maybeSingle();
+    if (!link) return fail('링크를 찾을 수 없습니다.', 404);
+    if (link.kind !== 'owner') return fail('연락처는 원장용 링크에만 둡니다.', 400);
+    const { data: row } = await db.from('survey_answers').select('answers').eq('link_id', linkId).maybeSingle();
+    const merged = { ...((row?.answers ?? {}) as Answers) };
+    for (const id of CONTACT_IDS) {
+      const v = (contacts as Record<string, unknown>)[id];
+      if (typeof v !== 'string') continue;
+      if (v.trim()) merged[id] = v.trim().slice(0, 200);
+      else delete merged[id];
+    }
+    // 답 표에는 link_id·answers만 쓴다 — 작성자의 저장·제출 시각은 건드리지 않는다. 표 모양 변경 없음
+    const { error } = await db.from('survey_answers').upsert({ link_id: linkId, answers: merged });
     return error ? fail(error.message, 500) : NextResponse.json({ ok: true }, { headers: noStore });
   }
 

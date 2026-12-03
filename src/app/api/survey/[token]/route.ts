@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabase } from '@/lib/supabase-server';
 import { decryptJson, encryptJson, hasSecretKey } from '@/lib/survey-server';
 import {
-  consentGiven, missingRequired, sanitizeAnswers, secretsFilled, treatmentsOf, visibleItems,
+  CONTACT_IDS, consentGiven, missingRequired, sanitizeAnswers, secretsFilled, treatmentsOf, visibleItems,
   type Answers, type Kind,
 } from '@/lib/survey';
 
@@ -54,6 +54,8 @@ export async function GET(_request: NextRequest, { params }: Ctx) {
     link.kind === 'owner' ? filledFor(db, link.id) : null,
   ]);
   const answers = (row?.answers ?? {}) as Answers;
+  // 연락처는 관리자가 적는다 — 작성자 화면에는 내려보내지 않는다
+  if (link.kind === 'owner') for (const id of CONTACT_IDS) delete answers[id];
   // 실장용을 열었는데 5-06이 비어 있으면 원장용 3-01 이름으로 미리 채운다(실장이 고칠 수 있다)
   if (link.kind === 'counsel' && link.status !== 'submitted' && !treatmentsOf(answers, 'counsel').length) {
     const names = await ownerTreatments(db, link);
@@ -126,7 +128,12 @@ export async function PUT(request: NextRequest, { params }: Ctx) {
   }
 
   const now = new Date().toISOString();
-  const { data: prev } = await db.from('survey_answers').select('consent_at').eq('link_id', link.id).maybeSingle();
+  const { data: prev } = await db.from('survey_answers').select('consent_at, answers').eq('link_id', link.id).maybeSingle();
+  // 관리자가 적은 연락처는 작성자의 저장이 지우지 못한다(작성자 화면은 이 키를 모른다)
+  if (link.kind === 'owner') {
+    const was = (prev?.answers ?? {}) as Answers;
+    for (const id of CONTACT_IDS) if (was[id] !== undefined) answers[id] = was[id];
+  }
   const { error: saveError } = await db.from('survey_answers').upsert({
     link_id: link.id,
     answers,

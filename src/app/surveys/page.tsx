@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { authFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import Spinner from '@/components/Spinner';
-import { SURVEYS, formatValue, treatmentsOf, valueOf, visibleItems, type Answers, type Kind } from '@/lib/survey';
+import { CONTACTS, SURVEYS, formatValue, treatmentsOf, valueOf, visibleItems, type Answers, type Kind } from '@/lib/survey';
 
 // 병원 사전 설문 — 직원 화면(admin·editor·employee). 링크 생성·복사, 병원 단위 목록, 응답 열람, JSON 복사.
 // 사이드바 공통 메뉴 「설문」. 프리랜서·협력사는 공지사항으로 돌려보낸다(API도 requireStaff로 막는다).
@@ -29,6 +29,28 @@ const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ko-
 const expired = (l: Link) => new Date(l.expires_at).getTime() < Date.now();
 const BTN = 'rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-40';
 const INPUT = 'rounded-lg border border-gray-300 px-3 py-2 text-sm';
+
+/** 연락처 5칸(원장용 링크에 저장). 원장용 화면에는 없고 관리자만 적는다 — key가 바뀌면(저장 뒤 새로 불러오면) 칸도 새로 채운다 */
+function ContactsEditor({ answers, onSave }: { answers: Answers; onSave: (c: Record<string, string>) => Promise<boolean> }) {
+  const saved = Object.fromEntries(CONTACTS.map(c => [c.id, typeof answers[c.id] === 'string' ? (answers[c.id] as string) : '']));
+  const [draft, setDraft] = useState<Record<string, string>>(saved);
+  const changed = CONTACTS.some(c => draft[c.id] !== saved[c.id]);
+  return (
+    <section className="rounded-lg border border-gray-200 p-3">
+      <h3 className="mb-2 text-sm font-semibold text-gray-700">연락처 (관리자 입력)</h3>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {CONTACTS.map(c => (
+          <label key={c.id} className="text-xs text-gray-500">
+            {c.id} · {c.label}
+            <input className={`${INPUT} mt-1 w-full`} type={c.type === 'tel' ? 'tel' : c.type === 'email' ? 'email' : 'text'} autoComplete="off"
+              value={draft[c.id]} onChange={e => setDraft({ ...draft, [c.id]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+      <button type="button" className={`${BTN} mt-2`} disabled={!changed} onClick={() => { void onSave(draft); }}>연락처 저장</button>
+    </section>
+  );
+}
 
 export default function AdminSurveysPage() {
   const { profile, loading } = useAuth();
@@ -371,6 +393,10 @@ export default function AdminSurveysPage() {
             </div>
           )}
 
+          {detail.owner && (
+            <ContactsEditor key={`${detail.owner.link.id}:${CONTACTS.map(c => String(detail.owner!.answers[c.id] ?? '')).join('|')}`} answers={detail.owner.answers}
+              onSave={contacts => patch({ linkId: detail.owner!.link.id, action: 'contacts', contacts }).then(ok => { if (ok) setMessage('연락처를 저장했습니다.'); return ok; })} />
+          )}
           {sideView('owner', detail.owner, { treatments: treatmentsOf(detail.owner?.answers ?? {}) })}
           {sideView('counsel', detail.counsel, { treatments: treatmentsOf(detail.counsel?.answers ?? {}, 'counsel') })}
           </div>

@@ -170,6 +170,11 @@ assert.equal(exp['9-14'], '원장 확인');
 assert.deepEqual(exp['3-12'], [{ name: '가상병원', reason: 'r', better: 'b', worse: 'w' }], '3-12의 옛 두 칸(reason·worse)도 남는다');
 assert.ok(!('1-01' in exp) && !('2-12' in buildExport({ id: 'b', name: 'x' }, { status: 'draft', submittedAt: null, answers: one }, null).owner.answers), '계정은 JSON에 없고, 원장 한 명이면 2-12도 없다');
 
+const solo305 = { '2-09': [{ major: '가상과', count: '1', name: '김가상' }], '2-11': ['대표원장'], '3-01': ['진료 A', '진료 B'],
+  '3-05': { 대표원장: { r1: ['진료 A'], r2: ['진료 B'], r3: [], unknown: false } } };
+assert.deepEqual(buildExport({ id: 'b2', name: 'x' }, { status: 'submitted', submittedAt: null, answers: sanitizeAnswers('owner', solo305) }, null).owner.answers['3-05'],
+  { r1: ['진료 A'], r2: ['진료 B'], r3: [], unknown: false }, 'v2.7에서 원장 한 명인데 원장별로 저장한 3-05도 한 벌로 나온다');
+
 const none = buildExport({ id: 'b1', name: 'x' }, null, null);
 assert.equal(none.counsel.status, 'none');
 console.log('survey check OK');

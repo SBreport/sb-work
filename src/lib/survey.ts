@@ -360,7 +360,14 @@ export function instancesOf(q: Question, a: Answers, ctx: Ctx): string[] | null 
 }
 
 export function valueOf(q: Question, a: Answers, inst: string | null): unknown {
-  return inst === null ? a[q.id] : perInst(a, q.id, inst);
+  if (inst !== null) return perInst(a, q.id, inst);
+  const v = a[q.id];
+  // v2.7 답: 원장 한 명이어도 3-05를 { 원장: 순위 }로 저장했다 — 한 벌로 풀어 읽는다
+  if (q.repeat === 'doctor-opt' && isObj(v) && !('r1' in v)) {
+    const vals = Object.values(v);
+    if (vals.length === 1) return vals[0];
+  }
+  return v;
 }
 
 export function isEmpty(q: Question, v: unknown): boolean {

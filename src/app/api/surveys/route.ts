@@ -113,15 +113,35 @@ export async function POST(request: NextRequest) {
 
 /**
  * PATCH { linkId, action: 'reopen' }       — 다시 열기: 제출을 풀고 만료일을 오늘부터 30일로
+ * PATCH { linkId, action: 'status', status } — 관리자만 단계 변경(기존 답·동의·만료일 유지)
  * PATCH { linkId, action: 'nas', nasUrl }  — NAS 주소 바꾸기
  * PATCH { linkId, action: 'contacts', contacts: { '2-03': '…', … } } — 원장용 링크의 연락처(2-03·2-04·2-06·2-07·2-08). 빈 글자면 지운다
  */
 export async function PATCH(request: NextRequest) {
   const auth = await requireStaff(request);
   if (auth instanceof NextResponse) return auth;
-  const { linkId, action, nasUrl, contacts } = await request.json();
+  const { linkId, action, nasUrl, contacts, status } = await request.json();
   if (typeof linkId !== 'string' || !linkId) return fail('linkId가 필요합니다.', 400);
   const db = createServerSupabase();
+
+  if (action === 'status') {
+    const admin = await requireAdminOnly(request);
+    if (admin instanceof NextResponse) return admin;
+    if (!['none', 'draft', 'submitted'].includes(status)) return fail('올바른 단계를 선택해 주세요.', 400);
+    const { data: link, error: readError } = await db.from('survey_links').select('status').eq('id', linkId).maybeSingle();
+    if (readError) return fail(readError.message, 500);
+    if (!link) return fail('링크를 찾을 수 없습니다.', 404);
+    if (link.status === status) return NextResponse.json({ ok: true }, { headers: noStore });
+
+    // 답변·저장 시각·동의 기록은 그대로 두고 완료 시각만 변경한다.
+    const { error: answerError } = await db.from('survey_answers').upsert({
+      link_id: linkId,
+      submitted_at: status === 'submitted' ? new Date().toISOString() : null,
+    });
+    if (answerError) return fail(answerError.message, 500);
+    const { error } = await db.from('survey_links').update({ status }).eq('id', linkId);
+    return error ? fail(error.message, 500) : NextResponse.json({ ok: true }, { headers: noStore });
+  }
 
   if (action === 'nas') {
     const nas = parseNasUrl(nasUrl);

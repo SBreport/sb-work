@@ -23,7 +23,7 @@ interface Side { link: Link; status: Link['status']; submittedAt: string | null;
 interface Detail { branch: { id: string; name: string }; owner: Side | null; counsel: Side | null; export: unknown }
 
 const KIND_LABEL: Record<Kind, string> = { owner: '원장용', counsel: '실장용' };
-const STATUS_LABEL = { none: '작성 전', draft: '임시 저장', submitted: '제출' } as const;
+const STATUS_LABEL = { none: '작성 전', draft: '임시 저장', submitted: '완료' } as const;
 const STATUS_STYLE = { none: 'bg-gray-100 text-gray-600', draft: 'bg-amber-50 text-amber-700', submitted: 'bg-green-50 text-green-700' } as const;
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ko-KR') : '');
 const expired = (l: Link) => new Date(l.expires_at).getTime() < Date.now();
@@ -68,6 +68,8 @@ export default function AdminSurveysPage() {
   const [nasEdit, setNasEdit] = useState<{ id: string; value: string } | null>(null); // 지금 NAS 주소를 고치는 원장용 링크
   const [listQuery, setListQuery] = useState(''); // 이미 링크를 만든 지점을 목록에서 찾는 검색어
   const [picked, setPicked] = useState<string[]>([]); // 목록에서 고른 병원(삭제용, admin만)
+  const [changingStatus, setChangingStatus] = useState(false);
+  const [copyingBranch, setCopyingBranch] = useState('');
 
   const call = useCallback(async (url: string, init?: RequestInit) => {
     const res = await authFetch(url, init?.body ? { ...init, headers: { 'Content-Type': 'application/json' } } : init);
@@ -137,6 +139,36 @@ export default function AdminSurveysPage() {
     return true;
   };
 
+  const changeStatus = async (link: Link, status: Link['status']) => {
+    setChangingStatus(true);
+    try {
+      if (await patch({ linkId: link.id, action: 'status', status })) setMessage('단계를 변경했습니다.');
+    } catch {
+      setMessage('단계를 변경하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setChangingStatus(false);
+    }
+  };
+
+  const copyAnswers = async (id: string) => {
+    setCopyingBranch(id);
+    setMessage('');
+    try {
+      const json: Detail | null = await call(`/api/surveys?branch=${id}`);
+      if (!json) return;
+      if (json.owner?.status !== 'submitted' || json.counsel?.status !== 'submitted') {
+        setMessage('원장용·실장용 답변이 모두 완료되면 복사할 수 있습니다.');
+        await loadList();
+        return;
+      }
+      await copy(JSON.stringify(json.export, null, 2), '답변 JSON을');
+    } catch {
+      setMessage('답변을 불러오지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setCopyingBranch('');
+    }
+  };
+
   // NAS 주소는 누른 자리에서 바로 고친다(목록 줄·응답 보기 양쪽에서 쓴다). 비우고 저장하면 주소가 지워진다
   const nasEditor = (l: Link) => {
     if (nasEdit?.id !== l.id) {
@@ -201,16 +233,25 @@ export default function AdminSurveysPage() {
     '확인 부탁드립니다. 감사합니다 :)',
   ].join('\n\n');
 
+  const statusControl = (l: Link) => isAdminOnly ? (
+    <select aria-label={`${nameOf(l.branch_id)} ${KIND_LABEL[l.kind]} 단계`} value={l.status} disabled={changingStatus}
+      className={`rounded border border-gray-200 px-2 py-0.5 text-xs ${STATUS_STYLE[l.status]}`}
+      onChange={e => { void changeStatus(l, e.target.value as Link['status']); }}>
+      {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  ) : <span className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLE[l.status]}`}>{STATUS_LABEL[l.status]}</span>;
+
   const linkCell = (l: Link | undefined) => {
     if (!l) return <td className="px-3 py-2 text-sm text-gray-400">없음</td>;
     const t = timeOf(l);
     return (
       <td className="px-3 py-2 text-sm">
-        <span className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLE[l.status]}`}>{STATUS_LABEL[l.status]}</span>
+        {statusControl(l)}
         <span className="ml-2 text-xs text-gray-500">
           {l.status === 'submitted' ? `${day(t?.submitted_at ?? null)} 제출` : expired(l) ? '기간 지남' : `~${day(l.expires_at)}`}
         </span>
         <button type="button" className="ml-2 text-xs text-blue-600 underline" onClick={() => copy(url(l), `${KIND_LABEL[l.kind]} 링크를`)}>링크 복사</button>
+        <a className="ml-2 text-xs text-blue-600 underline" href={`/survey/${l.token}`} target="_blank" rel="noopener noreferrer">링크 바로가기</a>
       </td>
     );
   };
@@ -222,7 +263,7 @@ export default function AdminSurveysPage() {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-bold text-gray-900">{KIND_LABEL[kind]}</h3>
-          <span className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLE[side.status]}`}>{STATUS_LABEL[side.status]}</span>
+          {statusControl(side.link)}
           <span className="text-xs text-gray-500">
             {side.submittedAt ? `제출 ${day(side.submittedAt)}` : side.savedAt ? `저장 ${day(side.savedAt)}` : ''}
             {side.consentAt ? ` · 동의 ${day(side.consentAt)}` : ''} · 만료 {day(side.link.expires_at)}
@@ -335,6 +376,12 @@ export default function AdminSurveysPage() {
                 {linkCell(pair.owner)}
                 {linkCell(pair.counsel)}
                 <td className="space-x-2 whitespace-nowrap px-3 py-2 text-right">
+                  <button type="button" className={BTN}
+                    disabled={pair.owner?.status !== 'submitted' || pair.counsel?.status !== 'submitted' || !!copyingBranch}
+                    title="원장용·실장용 답변이 모두 완료되면 복사할 수 있습니다."
+                    onClick={() => { void copyAnswers(id); }}>
+                    {copyingBranch === id ? '불러오는 중…' : '답변 복사(JSON)'}
+                  </button>
                   {pair.owner && pair.counsel && (
                     <button type="button" className={BTN} onClick={() => copy(kakao(nameOf(id), pair.owner!, pair.counsel!), '카톡 문구를')}>카톡 문구 복사</button>
                   )}

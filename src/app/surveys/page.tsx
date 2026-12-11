@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Copy, ExternalLink } from 'lucide-react';
 import { authFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import Spinner from '@/components/Spinner';
@@ -250,8 +251,17 @@ export default function AdminSurveysPage() {
         <span className="ml-2 text-xs text-gray-500">
           {l.status === 'submitted' ? `${day(t?.submitted_at ?? null)} 제출` : expired(l) ? '기간 지남' : `~${day(l.expires_at)}`}
         </span>
-        <button type="button" className="ml-2 text-xs text-blue-600 underline" onClick={() => copy(url(l), `${KIND_LABEL[l.kind]} 링크를`)}>링크 복사</button>
-        <a className="ml-2 text-xs text-blue-600 underline" href={`/survey/${l.token}`} target="_blank" rel="noopener noreferrer">링크 바로가기</a>
+        <span className="ml-2 inline-flex items-center gap-1 align-middle">
+          <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            title="링크 복사" aria-label={`${KIND_LABEL[l.kind]} 링크 복사`} onClick={() => copy(url(l), `${KIND_LABEL[l.kind]} 링크를`)}>
+            <Copy size={16} aria-hidden="true" />
+          </button>
+          <a className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            title="링크 바로가기 (새 탭)" aria-label={`${KIND_LABEL[l.kind]} 링크 바로가기 (새 탭)`}
+            href={`/survey/${l.token}`} target="_blank" rel="noopener noreferrer">
+            <ExternalLink size={16} aria-hidden="true" />
+          </a>
+        </span>
       </td>
     );
   };

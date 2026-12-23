@@ -6,7 +6,7 @@ import { Copy, ExternalLink } from 'lucide-react';
 import { authFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import Spinner from '@/components/Spinner';
-import { CONTACTS, SURVEYS, formatValue, treatmentsOf, valueOf, visibleItems, type Answers, type Kind } from '@/lib/survey';
+import { CONTACTS, SURVEYS, accountText, formatValue, treatmentsOf, valueOf, visibleItems, type Answers, type Kind } from '@/lib/survey';
 
 // 병원 사전 설문 — 직원 화면(admin·editor·employee). 링크 생성·복사, 병원 단위 목록, 응답 열람, JSON 복사.
 // 사이드바 공통 메뉴 「설문」. 프리랜서·협력사는 공지사항으로 돌려보낸다(API도 requireStaff로 막는다).
@@ -432,6 +432,15 @@ export default function AdminSurveysPage() {
               if (json) setSecrets(json.secrets);
             }}>
               계정 정보 {secrets ? '가리기' : '보기'}
+            </button>
+            <button type="button" className={BTN} title="노션 「업체 정보」의 「계정」 칸에 붙여 넣을 모양으로 복사합니다" onClick={async () => {
+              const s = secrets ?? (await call(`/api/surveys?branch=${detail.branch.id}&secrets=1`))?.secrets;
+              if (!s) return;
+              const text = accountText(s);
+              if (text) await copy(text, '계정 정보를');
+              else setMessage('저장된 계정 정보가 없습니다.');
+            }}>
+              계정 복사
             </button>
             {isAdminOnly && <button type="button" className={`${BTN} text-red-600`} onClick={remove}>응답 삭제</button>}
             <button type="button" className={BTN} onClick={() => setDetail(null)}>닫기</button>

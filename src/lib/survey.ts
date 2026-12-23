@@ -394,6 +394,19 @@ export function secretsFilled(s: Record<string, unknown>): Record<string, boolea
   };
 }
 
+/** 노션 「업체 정보」의 「계정」 칸에 붙여 넣을 글 — 값이 있는 줄만. 「블로그와 같음」이면 플레이스 줄에 블로그 값을 쓴다 */
+export function accountText(s: Record<string, unknown>): string {
+  const pair = (v: unknown) => (isObj(v) && str(v.id) && str(v.pw) ? `${str(v.id)} / ${str(v.pw)}` : '');
+  const place = s['1-02'];
+  const same = isObj(place) && place.same === true && !pair(place);
+  return [
+    ['메인블로그', pair(s['1-01'])],
+    ['플레이스', pair(same ? s['1-01'] : place)],
+    ['인스타그램', pair(s['1-03'])],
+    ['인증 문자 휴대폰', str(s['1-04'])],
+  ].filter(([, v]) => v).map(([k, v]) => `${k} : ${v}`).join('\n');
+}
+
 export interface Item {
   page: number;
   q: Question;

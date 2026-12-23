@@ -2,7 +2,7 @@
 // 실행: node scripts/check-survey.mjs  (Node 23.6+ — .ts를 바로 읽는다)
 import assert from 'node:assert/strict';
 import {
-  SURVEYS, CONTACT_IDS, RETIRED_IDS, visibleItems, missingRequired, pageStates, buildExport, sanitizeAnswers, secretsFilled, treatmentsOf, consentGiven,
+  SURVEYS, CONTACT_IDS, RETIRED_IDS, visibleItems, missingRequired, pageStates, buildExport, sanitizeAnswers, secretsFilled, accountText, treatmentsOf, consentGiven,
 } from '../src/lib/survey.ts';
 
 const ids = kind => SURVEYS[kind].pages.flatMap(p => p.questions.map(q => q.id));
@@ -48,6 +48,12 @@ assert.ok(!('1-01' in clean) && !('hack' in clean) && !('2-03' in clean));
 const ctx = { treatments: treatmentsOf(clean) };
 assert.deepEqual(ctx.treatments, ['진료 A', '진료 B', '진료 C']);
 const filled = secretsFilled({ '1-01': { id: 'a', pw: 'b' }, '1-02': { same: true } });
+// 계정 복사: 「블로그와 같음」은 블로그 값, 비밀번호가 빠진 쌍과 빈 칸은 줄을 만들지 않는다
+assert.equal(accountText({ '1-01': { id: 'a', pw: 'b' }, '1-02': { same: true }, '1-03': { id: 'only-id' }, '1-04': ' 010-0000-0000 ' }),
+  '메인블로그 : a / b\n플레이스 : a / b\n인증 문자 휴대폰 : 010-0000-0000');
+assert.equal(accountText({ '1-01': { id: 'a', pw: 'b' }, '1-02': { id: 'p', pw: 'q', same: true }, '1-03': { id: 'i', pw: 'j' } }),
+  '메인블로그 : a / b\n플레이스 : p / q\n인스타그램 : i / j');
+assert.equal(accountText({}), '');
 assert.deepEqual(filled, { '1-01': true, '1-02': true, '1-03': false, '1-04': false });
 
 const items = visibleItems('owner', clean, ctx, filled);

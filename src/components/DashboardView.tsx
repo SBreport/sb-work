@@ -16,6 +16,7 @@ import { AlertCircle, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { calcWriterStats, totalQty } from '@/lib/stats';
 import { ASSIGNMENT_STATUS_MAP } from '@/lib/constants';
 import { usesPackageWorkTypes, PACKAGE_WORK_LABELS } from '@/lib/blog-assignment';
+import { useSheetSyncVersion, formatSyncTimeShort } from '@/hooks/useSheetSyncVersion';
 
 export default function DashboardView() {
   const [month, setMonth] = useState(getCurrentMonth());
@@ -23,8 +24,8 @@ export default function DashboardView() {
   const [prevAssignments, setPrevAssignments] = useState<Partial<Assignment>[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
+  const fetchData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     const prevMonth = getAdjacentMonth(month, -1);
 
     const selectQuery = `id, month, status, renewal_day,
@@ -48,10 +49,17 @@ export default function DashboardView() {
     setAssignments((assignRes.data as any) || []);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setPrevAssignments((prevRes.data as any) || []);
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, [month]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  const { lastImportedAt } = useSheetSyncVersion({
+    onNewVersion: () => {
+      fetchData(true);
+    },
+  });
+  const syncTimeLabel = formatSyncTimeShort(lastImportedAt);
 
   const stats = useMemo(() => {
     const s = calcWriterStats(assignments);
@@ -84,8 +92,13 @@ export default function DashboardView() {
 
   return (
     <div className="p-4 max-w-[1200px]">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-bold text-gray-900">총괄 현황</h2>
+      <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div className="flex items-baseline gap-2.5">
+          <h2 className="text-lg font-bold text-gray-900">총괄 현황</h2>
+          {syncTimeLabel && (
+            <span className="text-xs text-gray-400">시트 반영 {syncTimeLabel}</span>
+          )}
+        </div>
         <MonthSelector month={month} onChange={setMonth} />
       </div>
 

@@ -11,10 +11,11 @@ import InlineEditCell from '@/components/InlineEditCell';
 import InlineSelectCell from '@/components/InlineSelectCell';
 import AssignmentModal from './AssignmentModal';
 import type { Assignment, User, AssignmentStatus } from '@/types/database';
-import { Plus, Copy, Download, Trash2, History, X } from 'lucide-react';
+import { Plus, Copy, Download, Trash2, History, X, RefreshCw } from 'lucide-react';
 import { STATUS_OPTIONS, ASSIGNMENT_STATUS_MAP } from '@/lib/constants';
 import { calcWriterStats, totalQty } from '@/lib/stats';
 import { isBranding, usesPackageWorkTypes, assignmentWorkLabels } from '@/lib/blog-assignment';
+import { useSheetSyncVersion, formatSyncTimeShort } from '@/hooks/useSheetSyncVersion';
 
 interface LogEntry {
   id: string;
@@ -107,14 +108,15 @@ export default function AssignmentsPage() {
   // 셀 편집 대기 상태 — assignmentId별로 변경된 필드만 누적
   const [pendingChanges, setPendingChanges] = useState<Record<string, Partial<Assignment>>>({});
   const [saving, setSaving] = useState(false);
+  const [hasRemoteUpdate, setHasRemoteUpdate] = useState(false);
 
   // 통합 필터
   const [filter, setFilter] = useState<ActiveFilter | null>(null);
   // 집계 탭
   const [statTab, setStatTab] = useState<'branch' | 'writer'>('branch');
 
-  const fetchAssignments = useCallback(async () => {
-    setLoading(true);
+  const fetchAssignments = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     const { data } = await supabase
       .from('assignments')
       .select(`
@@ -128,8 +130,20 @@ export default function AssignmentsPage() {
       .eq('month', month)
       .order('renewal_day', { ascending: true });
     setAssignments(data || []);
-    setLoading(false);
+    setHasRemoteUpdate(false);
+    if (!silent) setLoading(false);
   }, [month]);
+
+  const { lastImportedAt } = useSheetSyncVersion({
+    onNewVersion: () => {
+      if (Object.keys(pendingChanges).length > 0 || modalOpen) {
+        setHasRemoteUpdate(true);
+      } else {
+        fetchAssignments(true);
+      }
+    },
+  });
+  const syncTimeLabel = formatSyncTimeShort(lastImportedAt);
 
   const fetchWriters = useCallback(async () => {
     const { data } = await supabase
@@ -425,6 +439,26 @@ export default function AssignmentsPage() {
 
   return (
     <div className="p-4 max-w-full">
+      {/* 자동 갱신 감지 배너 (편집 중일 때 강제 리로드 대신 표시) */}
+      {hasRemoteUpdate && (
+        <div className="sticky top-0 z-30 bg-blue-50 border-b border-blue-200 px-4 py-2.5 flex items-center justify-between gap-3 shadow-sm -mx-4 mb-3">
+          <span className="text-sm text-blue-800">
+            구글시트가 자동 갱신되었습니다. 편집을 저장하거나 취소한 뒤 새로고침하세요.
+          </span>
+          <button
+            onClick={() => {
+              if (Object.keys(pendingChanges).length > 0 && !confirm('저장하지 않은 편집 내용이 사라집니다. 새로고침하시겠습니까?')) return;
+              setPendingChanges({});
+              fetchAssignments();
+            }}
+            className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 shrink-0"
+          >
+            <RefreshCw size={12} />
+            새로고침
+          </button>
+        </div>
+      )}
+
       {/* 변경사항 대기 바 */}
       {Object.keys(pendingChanges).length > 0 && (
         <div className="sticky top-0 z-20 bg-amber-50 border-b border-amber-300 px-4 py-2.5 flex items-center justify-between gap-3 shadow-sm -mx-4 mb-4">
@@ -453,6 +487,9 @@ export default function AssignmentsPage() {
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-bold text-gray-900">배정 관리</h2>
           <MonthSelector month={month} onChange={setMonth} />
+          {syncTimeLabel && (
+            <span className="text-xs text-gray-400">시트 반영 {syncTimeLabel}</span>
+          )}
         </div>
         {!isEditor && (
           <div className="flex gap-2">

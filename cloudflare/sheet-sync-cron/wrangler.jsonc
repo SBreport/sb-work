@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sb-work-sheet-sync-cron",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "triggers": {
+    // UTC 00:00~09:50 + 10:00 == KST(UTC+9) 09:00~19:00 10분 간격 (하루 61회, 외 시간 미실행)
+    "crons": ["*/10 0-9 * * *", "0 10 * * *"]
+  }
+}

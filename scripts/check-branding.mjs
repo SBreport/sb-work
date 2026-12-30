@@ -103,12 +103,29 @@ try {
   const fakeDb = {
     from(table) {
       const filters = {};
+      const inFilters = {};
       const builder = {
-        select() { return builder; }, eq(key,value) { filters[key]=value; return builder; },
-        update() { return builder; }, insert() { return builder; },
-        limit() { return Promise.resolve({error:null}); },
-        maybeSingle() { return Promise.resolve({data:{id:table === 'profiles' ? filters.name : 'same-branch'}}); },
-        then(resolve) { resolve({error:null}); },
+        select() { return builder; },
+        eq(key, value) { filters[key] = value; return builder; },
+        in(key, values) { inFilters[key] = values; return builder; },
+        update() { return builder; },
+        insert() { return builder; },
+        limit() { return Promise.resolve({ error: null }); },
+        maybeSingle() { return Promise.resolve({ data: { id: table === 'profiles' ? filters.name : 'same-branch' } }); },
+        then(resolve) {
+          if (inFilters.name) {
+            const rows = inFilters.name.map(name => (
+              table === 'profiles'
+                ? { id: name, name }
+                : table === 'branches'
+                  ? { id: 'same-branch', name, category: '', product_type: '' }
+                  : { id: `partner-${name}`, name, partner_type: 'agency' }
+            ));
+            resolve({ data: rows, error: null });
+            return;
+          }
+          resolve({ data: [], error: null });
+        },
       };
       return builder;
     },

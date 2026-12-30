@@ -11,6 +11,7 @@ import NoticeBoard from '@/components/NoticeBoard';
 import StatusBadge from '@/components/StatusBadge';
 import WorkRoleList, { WORK_ROLE_STYLES } from '@/components/WorkRoleList';
 import { Briefcase, ChevronUp, ChevronDown, LayoutList, LayoutGrid } from 'lucide-react';
+import { useSheetSyncVersion, formatSyncTimeShort } from '@/hooks/useSheetSyncVersion';
 function clean(val: string | null | undefined): string {
   return (val || '').replace(/,/g, '').trim();
 }
@@ -104,9 +105,9 @@ export default function FreelancerPage() {
   const displayName = isViewingAs ? viewAsProfile?.name : profile?.name;
 
   // 월별 카드 데이터 로드 (대시보드용)
-  const fetchMonthCards = useCallback(async () => {
+  const fetchMonthCards = useCallback(async (silent = false) => {
     if (!targetUserId) return;
-    setMonthCardsLoading(true);
+    if (!silent) setMonthCardsLoading(true);
 
     // 내 배정 + 시스템에 존재하는 전체 월 목록을 동시에 가져오기
     const [myRes, allMonthsRes] = await Promise.all([
@@ -195,9 +196,9 @@ export default function FreelancerPage() {
     setSelectedMonth(null);
   };
 
-  const fetchMyAssignments = useCallback(async () => {
+  const fetchMyAssignments = useCallback(async (silent = false) => {
     if (!targetUserId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     const prevMonth = getAdjacentMonth(month, -1);
     const nextMonth = getAdjacentMonth(month, 1);
     const selectQuery = `*, branch:branches(*),
@@ -230,6 +231,15 @@ export default function FreelancerPage() {
   }, [targetUserId, month]);
 
   useEffect(() => { fetchMyAssignments(); }, [fetchMyAssignments]);
+
+  const { lastImportedAt } = useSheetSyncVersion({
+    enabled: Boolean(targetUserId),
+    onNewVersion: () => {
+      fetchMonthCards(true);
+      fetchMyAssignments(true);
+    },
+  });
+  const syncTimeLabel = formatSyncTimeShort(lastImportedAt);
 
   const uid = targetUserId || '';
   const curSummary = calcSummary(assignments, uid);
@@ -418,11 +428,16 @@ export default function FreelancerPage() {
 
     return (
       <div className="p-3 sm:p-4 max-w-[960px] mx-auto">
-        <div className="mb-4">
-          <h2 className="text-base sm:text-lg font-bold text-gray-900">
-            {displayName || '담당자'}님, 안녕하세요
-          </h2>
-          <p className="text-xs text-gray-500 mt-1">확인할 월을 선택해주세요.</p>
+        <div className="mb-4 flex items-baseline justify-between gap-2 flex-wrap">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-gray-900">
+              {displayName || '담당자'}님, 안녕하세요
+            </h2>
+            <p className="text-xs text-gray-500 mt-1">확인할 월을 선택해주세요.</p>
+          </div>
+          {syncTimeLabel && (
+            <span className="text-xs text-gray-400">시트 반영 {syncTimeLabel}</span>
+          )}
         </div>
 
         {/* 공지사항 */}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /**
@@ -328,6 +329,19 @@ const statusMap: Record<string, string> = {
   '보류': 'hold',
 };
 
+export function normalizeCsvForHash(csvText: string): string {
+  const withoutBom = csvText.replace(/^\uFEFF/, '');
+  const normalizedLineEndings = withoutBom.replace(/\r\n?/g, '\n');
+  const rows = parseCSV(normalizedLineEndings)
+    .map(row => row.map(cell => cell.trim()))
+    .filter(row => row.some(cell => cell.length > 0));
+  return JSON.stringify(rows);
+}
+
+export function computeSheetContentHash(csvText: string): string {
+  return createHash('sha256').update(normalizeCsvForHash(csvText)).digest('hex');
+}
+
 export async function importCsvForMonth(
   supabase: SupabaseClient,
   csvText: string,
@@ -365,76 +379,137 @@ export async function importCsvForMonth(
     }
   }
 
-  // 1. 지점 등록 (지점명 기준 unique, (숫자)는 이미 normalize됨)
+  // 1. 지점 일괄 조회·등록 (지점명 기준 unique, (숫자)는 이미 normalize됨)
+  const branchMetaMap = new Map<string, { category: string; productType: string }>();
+  for (const row of rows) {
+    if (!branchMetaMap.has(row.branchName)) {
+      branchMetaMap.set(row.branchName, { category: row.category, productType: row.productType });
+    }
+  }
+  const uniqueBranchNames = [...branchMetaMap.keys()];
   const branchIdMap = new Map<string, string>();
 
-  for (const row of rows) {
-    const branchKey = row.branchName;
-    if (branchIdMap.has(branchKey)) continue;
+  const { data: existingBranches, error: branchSelectError } = await supabase
+    .from('branches')
+    .select('id, name, category, product_type')
+    .in('name', uniqueBranchNames);
+  if (branchSelectError) throw new Error(`지점 조회 실패: ${branchSelectError.message}`);
 
-    const { data: existing } = await supabase
-      .from('branches')
-      .select('id')
-      .eq('name', row.branchName)
-      .maybeSingle();
-
-    if (existing) {
-      await supabase.from('branches').update({
-        category: row.category,
-        product_type: row.productType,
-      }).eq('id', existing.id);
-      branchIdMap.set(branchKey, existing.id);
-    } else {
-      const { data: created } = await supabase
-        .from('branches')
-        .insert({
-          name: row.branchName,
-          category: row.category,
-          product_type: row.productType,
-        })
-        .select('id')
-        .single();
-      if (created) branchIdMap.set(branchKey, created.id);
+  const branchesToUpdate: { id: string; category: string; product_type: string }[] = [];
+  for (const existing of existingBranches || []) {
+    branchIdMap.set(existing.name, existing.id);
+    const meta = branchMetaMap.get(existing.name);
+    if (meta && ((existing.category ?? '') !== meta.category || (existing.product_type ?? '') !== meta.productType)) {
+      branchesToUpdate.push({
+        id: existing.id,
+        category: meta.category,
+        product_type: meta.productType,
+      });
     }
   }
 
-  // 2. 담당자 매핑
-  const writerIdMap = new Map<string, string | null>();
-  for (const name of writerNames) {
-    const { data } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('name', name)
-      .maybeSingle();
-    writerIdMap.set(name, data?.id || null);
+  if (branchesToUpdate.length > 0) {
+    await Promise.all(
+      branchesToUpdate.map(b =>
+        supabase
+          .from('branches')
+          .update({ category: b.category, product_type: b.product_type })
+          .eq('id', b.id)
+      )
+    );
   }
 
-  // 3. partners 자동 매칭 및 생성
+  const missingBranches = uniqueBranchNames
+    .filter(name => !branchIdMap.has(name))
+    .map(name => {
+      const meta = branchMetaMap.get(name)!;
+      return { name, category: meta.category, product_type: meta.productType };
+    });
+
+  if (missingBranches.length > 0) {
+    const { data: createdBranches, error: branchInsertError } = await supabase
+      .from('branches')
+      .insert(missingBranches)
+      .select('id, name');
+    if (branchInsertError) throw new Error(`지점 등록 실패: ${branchInsertError.message}`);
+    for (const created of createdBranches || []) {
+      branchIdMap.set(created.name, created.id);
+    }
+  }
+
+  // 2. 담당자 일괄 매핑
+  const writerIdMap = new Map<string, string | null>();
+  const profileLookupNames = new Set<string>(writerNames);
+  if (rows.some(r => r.inblQuantity > 0)) {
+    profileLookupNames.add('스마트브랜딩');
+  }
+
+  if (profileLookupNames.size > 0) {
+    const { data: profileRows, error: profileSelectError } = await supabase
+      .from('profiles')
+      .select('id, name')
+      .in('name', [...profileLookupNames]);
+    if (profileSelectError) throw new Error(`담당자 조회 실패: ${profileSelectError.message}`);
+    for (const profile of profileRows || []) {
+      if (!writerIdMap.has(profile.name)) {
+        writerIdMap.set(profile.name, profile.id);
+      }
+    }
+  }
+  for (const name of writerNames) {
+    if (!writerIdMap.has(name)) {
+      writerIdMap.set(name, null);
+    }
+  }
+
+  // 3. partners 일괄 매칭 및 생성
   const partnerIdMap = new Map<string, string>(); // key: connectionName raw
+  const parsedConnections = new Map<string, { name: string; type: 'student' | 'agency' }>();
 
   for (const row of rows) {
-    if (!row.connectionName) continue;
-    if (partnerIdMap.has(row.connectionName)) continue;
-
+    if (!row.connectionName || parsedConnections.has(row.connectionName)) continue;
     const { name, type } = parseConnection(row.connectionName);
     if (!name || !type) continue;
+    parsedConnections.set(row.connectionName, { name, type });
+  }
 
-    const { data: existing } = await supabase
+  if (parsedConnections.size > 0) {
+    const uniquePartnerNames = [...new Set([...parsedConnections.values()].map(p => p.name))];
+    const { data: existingPartners, error: partnerSelectError } = await supabase
       .from('partners')
-      .select('id')
-      .eq('name', name)
-      .eq('partner_type', type)
-      .maybeSingle();
+      .select('id, name, partner_type')
+      .in('name', uniquePartnerNames);
+    if (partnerSelectError) throw new Error(`파트너 조회 실패: ${partnerSelectError.message}`);
 
-    if (existing) {
-      partnerIdMap.set(row.connectionName, existing.id);
-    } else {
-      const { data: created } = await supabase
+    const partnerLookup = new Map<string, string>();
+    for (const p of existingPartners || []) {
+      partnerLookup.set(`${p.name}::${p.partner_type}`, p.id);
+    }
+
+    const missingPartnersMap = new Map<string, { name: string; partner_type: 'student' | 'agency'; is_active: boolean }>();
+    for (const { name, type } of parsedConnections.values()) {
+      const key = `${name}::${type}`;
+      if (!partnerLookup.has(key) && !missingPartnersMap.has(key)) {
+        missingPartnersMap.set(key, { name, partner_type: type, is_active: true });
+      }
+    }
+
+    if (missingPartnersMap.size > 0) {
+      const { data: createdPartners, error: partnerInsertError } = await supabase
         .from('partners')
-        .insert({ name, partner_type: type, is_active: true })
-        .select('id')
-        .single();
-      if (created) partnerIdMap.set(row.connectionName, created.id);
+        .insert([...missingPartnersMap.values()])
+        .select('id, name, partner_type');
+      if (partnerInsertError) throw new Error(`파트너 등록 실패: ${partnerInsertError.message}`);
+      for (const created of createdPartners || []) {
+        partnerLookup.set(`${created.name}::${created.partner_type}`, created.id);
+      }
+    }
+
+    for (const [rawConnection, { name, type }] of parsedConnections.entries()) {
+      const partnerId = partnerLookup.get(`${name}::${type}`);
+      if (partnerId) {
+        partnerIdMap.set(rawConnection, partnerId);
+      }
     }
   }
 

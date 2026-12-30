@@ -34,6 +34,30 @@ type ImportSummary =
   | { type: 'sheet'; result: SheetImportResult }
   | { type: 'files'; doneFiles: FileItem[] };
 
+interface SheetConfigResponse {
+  url: string | null;
+  lastImportedMonth: string | null;
+  lastImportedAt: string | null;
+  autoSyncEnabled?: boolean;
+  lastSyncCheckedAt?: string | null;
+  lastSyncStatus?: string | null;
+  lastSyncError?: string | null;
+  consecutiveFailures?: number;
+  migrationNeeded?: boolean;
+  error?: string;
+}
+
+const SYNC_STATUS_META: Record<string, { label: string; className: string }> = {
+  updated: { label: '변경 반영됨', className: 'bg-green-100 text-green-700' },
+  no_change: { label: '변경 없음', className: 'bg-gray-100 text-gray-600' },
+  skipped_disabled: { label: '자동 갱신 꺼짐', className: 'bg-gray-100 text-gray-500' },
+  skipped_outside_hours: { label: '업무시간 외 대기', className: 'bg-gray-100 text-gray-500' },
+  skipped_locked: { label: '중복 실행 건너뜀', className: 'bg-amber-100 text-amber-700' },
+  skipped_no_url: { label: '시트 URL 없음', className: 'bg-gray-100 text-gray-500' },
+  month_mismatch: { label: '월 불일치 차단', className: 'bg-amber-100 text-amber-800' },
+  error: { label: '동기화 오류', className: 'bg-red-100 text-red-700' },
+};
+
 function parseMonthFromFilename(filename: string): string | null {
   const match = filename.match(/(\d{4})\.(\d{1,2})/);
   if (!match) return null;
@@ -64,6 +88,13 @@ export default function ImportPage() {
   const [sheetUrl, setSheetUrl] = useState('');
   const [savedLastImportedMonth, setSavedLastImportedMonth] = useState<string | null>(null);
   const [savedLastImportedAt, setSavedLastImportedAt] = useState<string | null>(null);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true);
+  const [autoSyncSaving, setAutoSyncSaving] = useState<boolean>(false);
+  const [lastSyncCheckedAt, setLastSyncCheckedAt] = useState<string | null>(null);
+  const [lastSyncStatus, setLastSyncStatus] = useState<string | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [consecutiveFailures, setConsecutiveFailures] = useState<number>(0);
+  const [migrationNeeded, setMigrationNeeded] = useState<boolean>(false);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [sheetError, setSheetError] = useState('');
 
@@ -87,11 +118,17 @@ export default function ImportPage() {
   useEffect(() => {
     authFetch('/api/import-from-sheet')
       .then(r => r.json())
-      .then((data: { url: string | null; lastImportedMonth: string | null; lastImportedAt: string | null; error?: string }) => {
+      .then((data: SheetConfigResponse) => {
         if (data.error) setSheetError(data.error);
         if (data.url) setSheetUrl(data.url);
         setSavedLastImportedMonth(data.lastImportedMonth);
         setSavedLastImportedAt(data.lastImportedAt);
+        setAutoSyncEnabled(data.autoSyncEnabled ?? true);
+        setLastSyncCheckedAt(data.lastSyncCheckedAt ?? null);
+        setLastSyncStatus(data.lastSyncStatus ?? null);
+        setLastSyncError(data.lastSyncError ?? null);
+        setConsecutiveFailures(data.consecutiveFailures ?? 0);
+        setMigrationNeeded(Boolean(data.migrationNeeded));
       })
       .catch(() => {/* 무시 */});
   }, []);
@@ -136,9 +173,20 @@ export default function ImportPage() {
         return;
       }
 
-      const result = importData as SheetImportResult & { success: boolean; warning?: string };
+      const result = importData as SheetImportResult & {
+        success: boolean;
+        warning?: string;
+        lastImportedAt?: string;
+        lastSyncCheckedAt?: string;
+        lastSyncStatus?: string;
+      };
+      const nowIso = result.lastImportedAt || new Date().toISOString();
       setSavedLastImportedMonth(result.month);
-      setSavedLastImportedAt(new Date().toISOString());
+      setSavedLastImportedAt(nowIso);
+      setLastSyncCheckedAt(result.lastSyncCheckedAt || nowIso);
+      setLastSyncStatus(result.lastSyncStatus || 'updated');
+      setLastSyncError(null);
+      setConsecutiveFailures(0);
       setImportSummary({ type: 'sheet', result });
       if (result.warning) {
         setSheetError(result.warning);
@@ -150,12 +198,40 @@ export default function ImportPage() {
     }
   };
 
+  // ── 자동 동기화 ON/OFF 토글 ──
+  const handleToggleAutoSync = async () => {
+    const next = !autoSyncEnabled;
+    setAutoSyncSaving(true);
+    setSheetError('');
+    try {
+      const res = await authFetch('/api/import-from-sheet', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoSyncEnabled: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSheetError(data.error || '자동 갱신 설정 저장 실패');
+        return;
+      }
+      setAutoSyncEnabled(Boolean(data.autoSyncEnabled));
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : '자동 갱신 설정 저장 실패');
+    } finally {
+      setAutoSyncSaving(false);
+    }
+  };
+
   // ── 시트 URL 지우기 ──
   const handleSheetClear = async () => {
     await authFetch('/api/import-from-sheet', { method: 'DELETE' });
     setSheetUrl('');
     setSavedLastImportedMonth(null);
     setSavedLastImportedAt(null);
+    setLastSyncCheckedAt(null);
+    setLastSyncStatus(null);
+    setLastSyncError(null);
+    setConsecutiveFailures(0);
     setSheetError('');
   };
 
@@ -328,7 +404,7 @@ export default function ImportPage() {
           <div className="flex items-center justify-between">
             <p className="text-xs text-gray-400">
               {savedLastImportedAt
-                ? <>마지막 갱신: <span className="text-gray-600">{formatDateTime(savedLastImportedAt)}</span>
+                ? <>마지막 반영: <span className="text-gray-600">{formatDateTime(savedLastImportedAt)}</span>
                     {savedLastImportedMonth && <span className="text-gray-500"> ({savedLastImportedMonth.replace('-', '.')})</span>}
                   </>
                 : '아직 갱신한 적 없음'}
@@ -341,6 +417,76 @@ export default function ImportPage() {
                 URL 지우기
               </button>
             )}
+          </div>
+
+          {/* 자동 갱신 설정 및 상태 */}
+          <div className="pt-3 border-t border-gray-100 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-gray-700">자동 갱신 (10분 주기)</p>
+                <p className="text-[11px] text-gray-400">매일 09:00~19:00 KST, 10분 간격 / 외 시간 미작동</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSyncEnabled}
+                onClick={handleToggleAutoSync}
+                disabled={autoSyncSaving || migrationNeeded}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:opacity-40 ${
+                  autoSyncEnabled ? 'bg-blue-600' : 'bg-gray-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    autoSyncEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+              <span>
+                마지막 확인: {lastSyncCheckedAt ? formatDateTime(lastSyncCheckedAt) : '기록 없음'}
+              </span>
+              {lastSyncStatus && (
+                <span
+                  className={`px-1.5 py-0.5 rounded font-medium ${
+                    SYNC_STATUS_META[lastSyncStatus]?.className ?? 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {SYNC_STATUS_META[lastSyncStatus]?.label ?? lastSyncStatus}
+                </span>
+              )}
+            </div>
+
+            {migrationNeeded && (
+              <div className="flex items-start gap-1.5 p-2 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                <span>자동 갱신 기능을 사용하려면 Supabase에 migrations/20261230_sheet_auto_sync.sql을 적용하세요.</span>
+              </div>
+            )}
+
+            {(lastSyncStatus === 'month_mismatch' || lastSyncStatus === 'error' || consecutiveFailures >= 3) && (
+              <div
+                className={`flex items-start gap-1.5 p-2 rounded border text-[11px] ${
+                  lastSyncStatus === 'month_mismatch'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                <div>
+                  {consecutiveFailures >= 3 && (
+                    <p className="font-semibold mb-0.5">연속 {consecutiveFailures}회 자동 동기화 실패</p>
+                  )}
+                  <p>{lastSyncError || '자동 동기화 중 오류가 발생했습니다.'}</p>
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] text-gray-400 leading-relaxed">
+              구글 시트가 단일 원본 기준입니다. 자동 갱신 시 담당자·수량·상태 등 시트 컬럼은 시트 값으로 덮어써지며, 행 비고(note)와 변경 이력은 유지됩니다. 월 전환 시 새 탭 링크로 1회 수동 갱신해주세요.
+            </p>
           </div>
         </div>
 
